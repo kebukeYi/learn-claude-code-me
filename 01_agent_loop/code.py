@@ -1,10 +1,10 @@
 """
 s01_agent_loop.py - The Agent Loop
 The entire secret of an AI coding agent in one pattern:
-    while stop_reason == "tool_use":
-        response = LLM(messages, tools)
-        execute tools
-        append results
+    while stop_reason == "tool_use": 当llm返回的结果是 需要调用工具时;
+        response = LLM(messages, tools) // 进行本地工具调用;
+        execute tools;  执行工具集;
+        append results; 添加结果集, llm 根据执行结果进行判断,然后再决定是否继续调用, 最后进行返回;
     +----------+      +-------+      +---------+
     |   User   | ---> |  LLM  | ---> |  Tool   |
     |  prompt  |      |       |      | execute |
@@ -12,10 +12,11 @@ The entire secret of an AI coding agent in one pattern:
                           ^               |
                           |   tool_result |
                           +---------------+
-                          (loop continues)
+                          (loop continues) llm 循环调用工具, 直到返回设想的结果;
 This is the core loop: feed tool results back to the model
-until the model decides to stop. Production agents layer
-policy, hooks, and lifecycle controls on top.
+until the model decides to stop. 
+Production agents layer policy, hooks, and lifecycle controls on top.
+生产代理将策略、钩子和生命周期控制放在最上面。 哪个最上面? 
 Usage:
     pip install anthropic python-dotenv
     ANTHROPIC_API_KEY=... python s01_agent_loop/code.py
@@ -29,7 +30,7 @@ from dotenv import load_dotenv;
 
 from pathlib import Path;
 
-# 加载环境变量
+# 加载 py 环境变量
 load_dotenv(override=True);
 
 WORKDIR=Path.cwd()
@@ -37,11 +38,12 @@ WORKDIR=Path.cwd()
 if os.getenv("ANTHROPIC_BASE_URL"):
     os.environ.pop("ANTHROPIC_AUTH_TOKEN",None);
 
-client=Anthropic(base_url=os.getenv("ANTHROPIC_BASE_URL"));
 
-MODEL= os.environ["MODEL_ID"];
+client = Anthropic(base_url=os.getenv("ANTHROPIC_BASE_URL"));
 
-SYSTEM=f"You are a coding agent at {os.getcwd()}. Use bash to solve tasks. Act, don`t explain."
+MODEL = os.environ["MODEL_ID"];
+
+SYSTEM = f"You are a coding agent at {os.getcwd()}. Use bash to solve tasks. Act, don`t explain."
 
 # Tool definiton: just command
 TOOLS=[{
