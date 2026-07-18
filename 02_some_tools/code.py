@@ -25,38 +25,40 @@ WORKDIR=Path.cwd()
 if os.getenv("ANTHROPIC_BASE_URL"):
     os.environ.pop("ANTHROPIC_AUTH_TOKEN",None);
 
-client=Anthropic(base_url=os.getenv("ANTHROPIC_BASE_URL"));
+client = Anthropic(base_url=os.getenv("ANTHROPIC_BASE_URL"));
 
-MODEL= os.environ["MODEL_ID"];
+MODEL = os.environ["MODEL_ID"];
 
-SYSTEM=f"You are a coding agent at {os.getcwd()}. Use bash to solve tasks. Act, don`t explain."
+SYSTEM = f"You are a coding agent at {os.getcwd()}. Use bash to solve tasks. Act, don`t explain."
 
 # Tool definiton: just command
-
 TOOLS = [
 {"name":"bash","description":"Run a shell command.","input_schema":{ "type":"object", "properties":{"command":{"type":"string"}}, "required":["command"]}},
-{"name":"read_file","description":"Read file contents.","input_scema":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}},
-{"name":"write_file","description":"Write contents to file","input_scema":{"type":"object","properties":{"path":{"type":"string"},"limit":{"type":"integer"}},"required":["path"]}},
-{"name":"edit_file","description":"Replace exact text in a file once.","input_scema":{"input_schema": {"type": "object", "properties": {"path": {"type": "string"}, "old_text": {"type": "string"}, "new_text": {"type": "string"}}, "required": ["path", "old_text", "new_text"]}}},
-{"name":"glob","description":"Find files matching a glob pattern.","input_scema":{"type": "object", "properties": {"pattern": {"type": "string"}}, "required": ["pattern"]}},
+{"name":"read_file","description":"Read file contents.","input_schema":{"type":"object","properties":{"path":{"type":"string"},"limit":{"type":"integer"}},"required":["path"]}},
+{"name":"write_file","description":"Write contents to file","input_schema":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}},
+{"name":"edit_file","description":"Replace exact text in a file once.","input_schema":{"type": "object", "properties": {"path": {"type": "string"}, "old_text": {"type": "string"}, "new_text": {"type": "string"}}, "required": ["path", "old_text", "new_text"]}},
+{"name":"glob","description":"Find files matching a glob pattern.","input_schema":{"type": "object", "properties": {"pattern": {"type": "string"}}, "required": ["pattern"]}},
 ];
 
-TOOL_HANDLERS={
-    "bash":run_bash,"read_file":read_file,"write_file":write_file,
-    "edit_file":edit_file,"glob":run_glob,
-}
+
 
 def safe_path(p:str):
+    # 硬拼路径, 再转为绝对路径, 再检查是否在 WORKDIR 下;
     path=(WORKDIR/p).resolve()
+    # 检测最终的路径是否还在工作目录内
     if not path.is_relative_to(WORKDIR):
         raise ValueError(f"Path escapes workspace: {p}")
     return path
 
 def read_file(path, limit : int | None=None)->str:
     try:
-        lines=safe_path(path).read_text().splitlines()
+        # 拼装出安全路径, 再去读取所有字节数据, 再自动换行符进行数组分割;
+        safePath=safe_path(path)
+        print(f"read_file: {safePath}")
+        lines=safePath.read_text().splitlines()
         if limit and limit<len(lines):
             lines=lines[:limit] + [f"... ({len(lines) - limit } more lines)"]
+            # 将数组重新拼接为字符串, 并返回;
             return "\n".join(lines)
     except Exception as e:
         return f"read_file:Error: {e}"
@@ -77,10 +79,11 @@ def edit_file(path:str,old_text:str, new_text:str)->str:
         if old_text not in text:
             return f"Error : text not found in {path}"
         file_path.write_text(text.replace(old_text,new_text,1))
-        return f"Editd {path}"
+        return f"Edited {path}"
     except Exception as e:
         return f"edit_file:Error {e}"
     
+# 寻找 WORKDIR 目录下 *.py、**/*.txt 文件
 def run_glob(pattern:str)->str:
     import glob as g
     try:
@@ -111,6 +114,9 @@ def run_bash(command:str)->str:
     except (FileNotFoundError,OSError) as e:
         return f"Error:{e}"
 
+TOOL_HANDLERS={
+    "bash":run_bash,"read_file":read_file,"write_file":write_file, "edit_file":edit_file,"glob":run_glob,
+}
 
 # ── The core pattern: a while loop that calls tools until the model stops ──
 def agent_loop(messages:list):
@@ -132,11 +138,11 @@ def agent_loop(messages:list):
         results=[]
         for block in response.content:
             if block.type == "tool_use":
-                print(f"\033[33m$ {block.input['command']}\033[0m")
+                print(f"\033[33m$ {block.name}\033[0m")
                 # 
                 handler = TOOL_HANDLERS.get(block.name)
                 output = handler(**block.input) if handler else f"Unknown:{block.name}"
-                print(output[:200])
+                print(str(output)[:200])
                 results.append({
                     "type":"tool_result",
                     "tool_use_id":block.id,
@@ -161,8 +167,13 @@ if __name__ =="__main__":
 
         history.append({"role":"user","content":query})
 
-        # 
+        # 进入llm循环, 来回判断;
         agent_loop(history)
+
+
+        # 每次结果输出, 先打印历史记录, 再打印最终的 llm 输出;
+        for m in history:
+            print(f"m:{m["content"]}")
         
         # Print the model's final text response
         response_content = history[-1]["content"]
