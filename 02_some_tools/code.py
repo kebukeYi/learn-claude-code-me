@@ -81,6 +81,7 @@ def edit_file(path:str,old_text:str, new_text:str)->str:
         file_path.write_text(text.replace(old_text,new_text,1))
         return f"Edited {path}"
     except Exception as e:
+        
         return f"edit_file:Error {e}"
     
 # 寻找 WORKDIR 目录下 *.py、**/*.txt 文件
@@ -106,7 +107,10 @@ def run_bash(command:str)->str:
                            shell=True, 
                            cwd=os.getcwd(),
                            capture_output=True,
-                           text=True,timeout=120);
+                           text=True,
+                           encoding="utf-8",
+                           error="replace",
+                           timeout=120);
         out=(r.stdout+r.stderr).strip()
         return out[:50000] if out else "(no output)"
     except subprocess.TimeoutExpired:
