@@ -4,7 +4,7 @@ apt install python3-pip -y
 pip3 --version
 
 # 1. 进入你的项目文件夹
-cd /win_projects/vscode_project/learn_claude_code_me
+cd /win_projects/vscode_project/learn-claude-code-me
 
 # 2. 创建一个名为 venv 的虚拟环境（只需做一次）
 python3 -m venv venv

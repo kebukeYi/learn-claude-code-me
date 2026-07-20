@@ -59,7 +59,7 @@ def read_file(path, limit : int | None=None)->str:
         if limit and limit<len(lines):
             lines=lines[:limit] + [f"... ({len(lines) - limit } more lines)"]
             # 将数组重新拼接为字符串, 并返回;
-            return "\n".join(lines)
+        return "\n".join(lines)
     except Exception as e:
         return f"read_file:Error: {e}"
 
@@ -81,8 +81,8 @@ def edit_file(path:str,old_text:str, new_text:str)->str:
         file_path.write_text(text.replace(old_text,new_text,1))
         return f"Edited {path}"
     except Exception as e:
-        
         return f"edit_file:Error {e}"
+    
     
 # 寻找 WORKDIR 目录下 *.py、**/*.txt 文件
 def run_glob(pattern:str)->str:
@@ -92,7 +92,7 @@ def run_glob(pattern:str)->str:
         for match in g.glob(pattern,root_dir=WORKDIR):
             if(WORKDIR/match).resolve().is_relative_to(WORKDIR):
                 results.append(match)
-            return "\n".join(results) if results else "(no matches)"
+        return "\n".join(results) if results else "(no matches)"
     except Exception as e:
         return f"run_glob:Error {e}"
 
@@ -109,7 +109,7 @@ def run_bash(command:str)->str:
                            capture_output=True,
                            text=True,
                            encoding="utf-8",
-                           error="replace",
+                           errors="replace",
                            timeout=120);
         out=(r.stdout+r.stderr).strip()
         return out[:50000] if out else "(no output)"
