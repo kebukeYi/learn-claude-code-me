@@ -74,9 +74,9 @@ SYSTEM = f"You are a coding agent at {os.getcwd()}. Use bash to solve tasks. Act
 #  FROM s02 (unchanged): Tool Implementations
 # ═══════════════════════════════════════════════════════════
 def safe_path(p: str):
-    # 硬拼路径, 再转为绝对路径, 再检查是否在 WORKDIR 下;
+    # 拼接路径, 再转为绝对路径, 再检查是否在 WORKDIR 安全路径下;
     path = (WORKDIR / p).resolve()
-    # 检测最终的路径是否还在工作目录内
+    # 检测最终的路径是否还在工作目录内;
     if not path.is_relative_to(WORKDIR):
         raise ValueError(f"Path escapes workspace: {p}")
     return path
@@ -84,9 +84,9 @@ def safe_path(p: str):
 
 def read_file(path, limit: int | None = None) -> str:
     try:
-        # 拼装出安全路径, 再去读取所有字节数据, 再自动换行符进行数组分割;
+        # 拼装出安全路径, 再去读取所有字节数据, 自动换行符进行数组分割;
         safePath = safe_path(path)
-        print(f"fun_read_file: {safePath}")
+        print(f"fun_read_file_path: {safePath}")
         lines = safePath.read_text().splitlines()
         if limit and limit < len(lines):
             lines = lines[:limit] + [f"... ({len(lines) - limit } more lines)"]
@@ -127,7 +127,11 @@ def run_glob(pattern: str) -> str:
         for match in g.glob(pattern, root_dir=WORKDIR):
             if (WORKDIR / match).resolve().is_relative_to(WORKDIR):
                 results.append(match)
-        return f"fun_run_glob: {chr(10).join(results)}" if results else f"fun_run_glob: (no matches)"
+        return (
+            f"fun_run_glob: {chr(10).join(results)}"
+            if results
+            else f"fun_run_glob: (no matches)"
+        )
     except Exception as e:
         return f"fun_run_glob:Error {e}"
 
@@ -136,7 +140,7 @@ def run_glob(pattern: str) -> str:
 def run_bash(command: str) -> str:
     dangerous = ["rm -rf /", "sudo", "shutdown", "reboot", "> /dev/"]
     if any(d in command for d in dangerous):
-        return "fun_run_bash: Error: Dangerous command blocked"
+        return f"fun_run_bash: Error: Dangerous command blocked: {command}"
     try:
         r = subprocess.run(
             command,
@@ -235,7 +239,7 @@ PERMISSION_RULES = [
         .resolve()
         .is_relative_to(WORKDIR),
         "message": "block.rule: write outside workspace, not allowed",
-    }
+    },
 ]
 
 
@@ -248,6 +252,8 @@ def check_bash_destructive(command: str) -> str | None:
                 .strip()
                 .lower()
             )
+            # llm询问用户是否同意执行本次命令, 同意的话, 则返回 None 表示允许,llm执行并索要执行结果;
+            # 否则返回阻止信息,让llm再想其他办法;
             if choice not in ("y", "yes"):
                 return f"block.command: destructive match: {pattern}"
     return None
@@ -256,6 +262,7 @@ def check_bash_destructive(command: str) -> str | None:
 def check_bash_deny_list(command: str) -> str | None:
     for pattern in DENY_LIST:
         if pattern in command:
+            # 明令禁止的命令, 不再询问, 直接返回阻止信息,让llm再想其他办法;
             print(f"\n\033[31m❌  Denied command match: {pattern}\033[0m")
             return f"block.command: deny list match: {pattern}"
     return None
@@ -263,7 +270,7 @@ def check_bash_deny_list(command: str) -> str | None:
 
 # Gate 2: Rule matching — context-dependent checks
 def check_diy_rules(tool_name: str, args: dict) -> str | None:
-    # 去自定义规则中进行匹配, 如果匹配到, 则返回阻止信息,再去询问用户是否继续执行; 否则返回 None 表示允许;
+    # 自定义规则进行匹配, 如果匹配到, 则返回阻止信息,再去询问用户是否继续执行; 否则返回 None 表示允许;
     for rule in PERMISSION_RULES:
         if tool_name in rule["tools"] and rule["check"](args):
             return rule["message"]
@@ -283,22 +290,22 @@ def check_permission(block):
         # 去检测其 bash 指令是否含有违禁词(未来可用正则表达式或更复杂的匹配方式);
         deny_msg = check_bash_deny_list(block.input.get("command", ""))
         if deny_msg:
-            print(f"\033[31m{deny_msg}\033[0m")
+            print(f"\033[31mdeny_msg: {deny_msg}\033[0m")
             return deny_msg
         destructive_msg = check_bash_destructive(block.input.get("command", ""))
         if destructive_msg:
-            print(f"\033[31m{destructive_msg}\033[0m")
+            print(f"\033[31mdestructive_msg: {destructive_msg}\033[0m")
             return destructive_msg
     # Gate 2: Rule matching
     rule_msg = check_diy_rules(block.name, block.input)
     if rule_msg:
-        print(f"\033[31m{rule_msg}\033[0m")
+        print(f"\033[31mrule_msg: {rule_msg}\033[0m")
         # Gate 3: User approval
         user_choice = check_permit_ask_user(block.name, block.input, rule_msg)
         if user_choice == "deny":
             print("\033[31mPermission denied by user\033[0m")
             return "Permission denied by user"
-    return None
+    return None  # 同意执行
 
 
 # ═══════════════════════════════════════════════════════════
@@ -308,6 +315,7 @@ HOOKS = {"UserPromptSubmit": [], "PreUseTool": [], "PostUseTool": [], "Stop": []
 
 
 def register_hook(event: str, callback):
+    # 其他类别的事件, 目前不支持, 直接抛出异常;
     if event not in HOOKS:
         raise ValueError(f"Unknown hook event: {event}")
     HOOKS[event].append(callback)
@@ -346,7 +354,9 @@ def large_output_hook(block, output):
 
 def context_inject_hook(block):
     """UserPromptSubmit: inject context into the prompt."""
-    print(f"\033[90m[UserPromptSubmit_Hook] UserPromptSubmit: working in {WORKDIR}\033[0m")
+    print(
+        f"\033[90m[UserPromptSubmit_Hook] UserPromptSubmit: working in {WORKDIR}\033[0m"
+    )
     return None
 
 
@@ -421,7 +431,9 @@ def agent_loop(messages: list):
             output = handler(**block.input) if handler else f"Unknown:{block.name}"
             trigger_hooks("PostUseTool", block, output)
 
-            print(f"\033[32m$ bash_tool_use_output: block.name: {block.name} output: {output[:100]}\033[0m")
+            print(
+                f"\033[32m$ bash_tool_use_output: block.name: {block.name} output: {output[:100]}\033[0m"
+            )
 
             results.append(
                 {"type": "tool_result", "tool_use_id": block.id, "content": output}
