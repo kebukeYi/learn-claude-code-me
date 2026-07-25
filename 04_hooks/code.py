@@ -47,15 +47,13 @@ Run: python s04_hooks/code.py
 Needs: pip install anthropic python-dotenv + ANTHROPIC_API_KEY in .env
 """
 
-import os
-import subprocess
+import os, subprocess
 
 from anthropic import Anthropic
 from dotenv import load_dotenv
-
 from pathlib import Path
 
-# 加载环境变量
+# 加载环境变量;
 load_dotenv(override=True)
 
 WORKDIR = Path.cwd()
@@ -67,11 +65,12 @@ client = Anthropic(base_url=os.getenv("ANTHROPIC_BASE_URL"))
 
 MODEL = os.environ["MODEL_ID"]
 
+# s05 change: SYSTEM prompt adds planning guidance;
 SYSTEM = f"You are a coding agent at {os.getcwd()}. Use bash to solve tasks. Act, don`t explain."
 
 
 # ═══════════════════════════════════════════════════════════
-#  FROM s02 (unchanged): Tool Implementations
+#  FROM s02 (unchanged): Tool Implementations;
 # ═══════════════════════════════════════════════════════════
 def safe_path(p: str):
     # 拼接路径, 再转为绝对路径, 再检查是否在 WORKDIR 安全路径下;
@@ -118,10 +117,9 @@ def edit_file(path: str, old_text: str, new_text: str) -> str:
         return f"fun_edit_file:Error {e}"
 
 
-# 寻找 WORKDIR 目录下 *.py、**/*.txt 文件
+# 寻找 WORKDIR 目录下 *.py、**/*.txt 文件;
 def run_glob(pattern: str) -> str:
     import glob as g
-
     try:
         results = []
         for match in g.glob(pattern, root_dir=WORKDIR):
@@ -161,10 +159,10 @@ def run_bash(command: str) -> str:
 
 
 # ═══════════════════════════════════════════════════════════
-#  FROM s02 (unchanged): Tool Definitions & Dispatch
-# ═══════════════════════════════════
+#  FROM s02 (unchanged): Tool Definitions & Dispatch;
+# ═══════════════════════════════════════════════════════════
 
-# Tool definiton: just command
+# Tool definiton: just command;
 TOOLS = [
     {
         "name": "bash",
@@ -226,12 +224,10 @@ TOOL_HANDLERS = {
 }
 
 # ═══════════════════════════════════════════════════════════
-#  NEW in s03: Three-Gate Permission Pipeline
+#  NEW in s03: Three-Gate Permission Pipeline;
 # ═══════════════════════════════════════════════════════════
-# Gate 1: Hard deny list — always forbidden
 DENY_LIST = ["rm -f /", "sudo", "shutdown", "reboot", "mkfs", "dd -if=", "> /dev/sda"]
 DESTRUCTIVE = ["rm ", "> /etc/", "chmod 777"]
-
 PERMISSION_RULES = [
     {
         "tools": ["write_file", "edit_file"],
@@ -380,9 +376,13 @@ register_hook("Stop", summary_hook)
 
 
 # ═══════════════════════════════════════════════════════════
-#  agent_loop — same as s02, with check_permission() inserted
-# ════════════════════════════════════
+#  agent_loop — same structure as s03, but no hard-coded check
+#  s03: if not check_permission(block): ...
+#  s04: if trigger_hooks("PreToolUse", block): ...
+# ═══════════════════════════════════════════════════════════
 # ── The core pattern: a while loop that calls tools until the model stops ──
+
+
 def agent_loop(messages: list):
     while True:
         # 向大模型发送请求
@@ -393,6 +393,7 @@ def agent_loop(messages: list):
             tools=TOOLS,
             max_tokens=8000,
         )
+
         # Append assistant turn
         messages.append({"role": "assistant", "content": response.content})
 
@@ -438,7 +439,7 @@ def agent_loop(messages: list):
             results.append(
                 {"type": "tool_result", "tool_use_id": block.id, "content": output}
             )
-
+        # messages 相当于一个对话历史记录, 每次 llm 调用工具后, 都会将工具的执行结果作为用户的输入, 让 llm 继续判断下一步操作;
         messages.append({"role": "user", "content": results})
 
 
