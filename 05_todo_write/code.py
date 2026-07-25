@@ -27,8 +27,7 @@ Run: python s05_todo_write/code.py
 Needs: pip install anthropic python-dotenv + ANTHROPIC_API_KEY in .env
 """
 
-import os
-import subprocess
+import os, subprocess, json, ast
 
 from anthropic import Anthropic
 from dotenv import load_dotenv
@@ -38,16 +37,19 @@ from pathlib import Path
 # 加载环境变量
 load_dotenv(override=True)
 
-WORKDIR = Path.cwd()
-
 if os.getenv("ANTHROPIC_BASE_URL"):
     os.environ.pop("ANTHROPIC_AUTH_TOKEN", None)
 
+WORKDIR = Path.cwd()
 client = Anthropic(base_url=os.getenv("ANTHROPIC_BASE_URL"))
-
 MODEL = os.environ["MODEL_ID"]
+SYSTEM = (
+    f"You are a coding agent at {WORKDIR}. "
+    "Before starting any multi-step task, use todo_write to plan your steps. "
+    "Update status as you go. "
+)
 
-SYSTEM = f"You are a coding agent at {os.getcwd()}. Use bash to solve tasks. Act, don`t explain."
+CURRENT_TODOS: list[dict] = []  # s05 change: track current todos in memory
 
 
 # ═══════════════════════════════════════════════════════════
@@ -98,7 +100,7 @@ def edit_file(path: str, old_text: str, new_text: str) -> str:
         return f"fun_edit_file:Error {e}"
 
 
-# 寻找 WORKDIR 目录下 *.py、**/*.txt 文件
+# 寻找 WORKDIR 目录下 *.py、**/*.txt 文件;
 def run_glob(pattern: str) -> str:
     import glob as g
 
@@ -138,6 +140,59 @@ def run_bash(command: str) -> str:
         return "fun_run_bash: Error: Time out(120s)"
     except (FileNotFoundError, OSError) as e:
         return f"fun_run_bash: Error:{e}"
+
+
+# ═══════════════════════════════════════════════════════════
+#  NEW in s05: todo_write tool — plan only, no execution
+# ═══════════════════════════════════════════════════════════
+def _normalize_todos(todos):
+    if isinstance(todos, str):
+        try:
+            todos = json.loads(todos)
+        except json.JSONDecodeError:
+            try:
+                todos = ast.literal_eval(todos)
+            except (SyntaxError, ValueError):
+                return None, "Error: todos must be a list or JSON array string"
+    if not isinstance(todos, list):
+        return None, "Error: todos must be a list"
+    for i, t in enumerate(todos):
+        if not isinstance(t, dict):
+            return None, f"Error: todos[{i}] must be an object"
+        if "content" not in t or "status" not in t:
+            return None, f"Error: todos[{i}] missing 'content' or 'status'"
+        if t["status"] not in ("pending", "in_progress", "completed"):
+            return None, f"Error: todos[{i}] has invalid status '{t['status']}'"
+    return todos, None
+
+
+"""
+run_todo_write([
+    {"status": "pending", "content": "写报告"},
+    {"status": "in_progress", "content": "修Bug"},
+    {"status": "completed", "content": "开会"}
+])
+## Current Tasks
+  [ ] 写报告
+  [▸] 修Bug
+  [✓] 开会
+"""
+def run_todo_write(todos: list) -> str:
+    global CURRENT_TODOS
+    normalized_todos, error = _normalize_todos(todos)
+    if error:
+        return error
+    CURRENT_TODOS = normalized_todos
+    lines = ["\n\033[33m## Current Tasks\033[0m"]
+    for t in CURRENT_TODOS:
+        icon = {
+            "pending": " ",
+            "in_progress": "\033[36m▸\033[0m",
+            "completed": "\033[32m✓\033[0m",
+        }[t["status"]]
+        lines.append(f"  [{icon}] {t['content']}")
+    print("\n".join(lines))
+    return f"fun_todo_write: Updated {len(CURRENT_TODOS)} tasks"
 
 
 # ═══════════════════════════════════════════════════════════
@@ -195,6 +250,31 @@ TOOLS = [
             "required": ["pattern"],
         },
     },
+    # s05: new tool
+    {
+        "name": "todo_write",
+        "description": "Create and manage a task list for your current coding session.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "todos": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "content": {"type": "string"},
+                            "status": {
+                                "type": "string",
+                                "enum": ["pending", "in_progress", "completed"],
+                            },
+                        },
+                        "required": ["content", "status"],
+                    },
+                }
+            },
+            "required": ["todos"],
+        },
+    },
 ]
 
 TOOL_HANDLERS = {
@@ -203,6 +283,7 @@ TOOL_HANDLERS = {
     "write_file": write_file,
     "edit_file": edit_file,
     "glob": run_glob,
+    "todo_write": run_todo_write,
 }
 
 # ═══════════════════════════════════════════════════════════
@@ -363,8 +444,22 @@ register_hook("Stop", summary_hook)
 #  agent_loop — same as s02, with check_permission() inserted
 # ════════════════════════════════════
 # ── The core pattern: a while loop that calls tools until the model stops ──
+rounds_since_todo = 0
+
 def agent_loop(messages: list):
+    global rounds_since_todo
     while True:
+        if rounds_since_todo >= 3 and messages:
+            print(
+                "\033[33m[Reminder_todo_write] It's been a while since you updated your todos. Please update them.\033[0m"
+            )
+            messages.append(
+                {
+                    "role": "user",
+                    "content": "<reminder>Update your todos.</reminder>",
+                }
+            )
+            rounds_since_todo = 0
         # 向大模型发送请求
         response = client.messages.create(
             model=MODEL,
@@ -410,6 +505,10 @@ def agent_loop(messages: list):
             handler = TOOL_HANDLERS.get(block.name)
             output = handler(**block.input) if handler else f"Unknown:{block.name}"
             trigger_hooks("PostUseTool", block, output)
+
+            # s05: reset nag counter when todo_write is called
+            if block.name == "todo_write":
+                rounds_since_todo = 0
 
             print(
                 f"\033[32m$ bash_tool_use_output: block.name: {block.name} output: {output[:100]}\033[0m"
