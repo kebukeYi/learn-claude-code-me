@@ -216,3 +216,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+05_todo_write/example/hello.py
+05_todo_write/example/demo_pkg/__init__.py
+05_todo_write/example/demo_pkg/utils.py
+05_todo_write/example/demo_pkg/tests/test_utils.py
