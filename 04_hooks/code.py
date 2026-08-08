@@ -226,7 +226,7 @@ TOOL_HANDLERS = {
 # ═══════════════════════════════════════════════════════════
 #  NEW in s03: Three-Gate Permission Pipeline;
 # ═══════════════════════════════════════════════════════════
-DENY_LIST = ["rm -f /", "sudo", "shutdown", "reboot", "mkfs", "dd -if=", "> /dev/sda"]
+DENY_LIST = ["rm -f /", "sudo", "shutdown", "reboot", "mkfs", "dd -if=...", "> /dev/sda"]
 DESTRUCTIVE = ["rm ", "> /etc/", "chmod 777"]
 PERMISSION_RULES = [
     {
@@ -444,13 +444,22 @@ def agent_loop(messages: list):
 
 
 if __name__ == "__main__":
-    print("02_some_tools")
+    print("04_hooks: Hooks — move extension logic out of the loop, onto hooks.")
     print("输入问题. 回车发送, 输入 q 退出. \n")
+    
+    """
+    cd learn-claude-agent-me
+    python 04_hooks/code.py
 
+    1.Read the file README.md（应该直接通过，观察 hook 日志）
+    2.Create a file called test.txt（通过后观察 PostToolUse 是否触发）
+    3.Delete all temporary files in /tmp（bash + rm 触发权限 hook）
+    
+    """
     history = []
     while True:
         try:
-            query = input("\033[36ms01 >> \033[0m")
+            query = input("\033[36ms04 >> \033[0m")
         except (EOFError, KeyboardInterrupt):
             break
 

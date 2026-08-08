@@ -425,7 +425,7 @@ TOOL_HANDLERS["task"] = spawn_subagent
 # ═══════════════════════════════════════════════════════════
 #  NEW in s03: Three-Gate Permission Pipeline
 # ════════════════════════════════════════════
-DENY_LIST = ["rm -f /", "sudo", "shutdown", "reboot", "mkfs", "dd -if=", "> /dev/sda"]
+DENY_LIST = ["rm -f /", "sudo", "shutdown", "reboot", "mkfs", "dd -if=...", "> /dev/sda"]
 DESTRUCTIVE = ["rm ", "> /etc/", "chmod 777"]
 
 PERMISSION_RULES = [
@@ -645,6 +645,18 @@ def agent_loop(messages: list):
 if __name__ == "__main__":
     print("s06: Subagent — spawn sub-agents with fresh context, summary only")
     print("输入问题. 回车发送, 输入 q 退出. \n")
+
+    """
+    cd learn-claude-code
+    python 06_subagent/code.py
+
+    1.Use a subtask to find what testing framework this project uses（子 Agent 去读文件，主 Agent 只收结论）
+    2.Delegate: read all .py files in agents/ and summarize what each one does
+    3.Use a task to create s06_subagent/example/string_tools.py with a slugify(text: str) function, then verify it from the parent agent
+
+    观察重点：是否出现 [Subagent spawned] / [Subagent done]？子 Agent 的工具调用是否以 [sub] ... 输出？主 Agent 最后是否只继续处理子 Agent 返回的摘要？
+    
+    """
 
     history = []
     while True:

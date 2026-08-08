@@ -20,7 +20,8 @@ from pathlib import Path;
 # 加载环境变量
 load_dotenv(override=True);
 
-WORKDIR=Path.cwd()
+# WORKDIR 应该是 /win_projects/vscode_project/learn-claude-code-me, 所以在根目录下 执行 python 02_some_tools/code.py, 02_some_tools 是子目录;
+WORKDIR = Path.cwd()
 
 if os.getenv("ANTHROPIC_BASE_URL"):
     os.environ.pop("ANTHROPIC_AUTH_TOKEN",None);
@@ -156,13 +157,23 @@ def agent_loop(messages:list):
 
 
 if __name__ =="__main__":
-    print("02_some_tools")
+    print("02_some_tools_WORKDIR:",WORKDIR)
+    # WORKDIR: /win_projects/vscode_project/learn-claude-code-me
     print("输入问题. 回车发送, 输入 q 退出. \n")
+    """
+    cd learn-claude-code-me
+    python 02_some_tools/code.py
+
+    1.Read the file README.md and tell me what this project is about
+    2.Create a file called test.py that prints "hello", then read it back
+    3.Find all Python files in this directory
+    4.Read both README.md and requirements.txt, then create a summary file
+    """
 
     history=[]
     while True:
         try:
-            query = input("\033[36ms01 >> \033[0m")
+            query = input("\033[36ms02 >> \033[0m")
         except(EOFError, KeyboardInterrupt):
             break
 

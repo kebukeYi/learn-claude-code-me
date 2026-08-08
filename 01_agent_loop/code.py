@@ -33,8 +33,6 @@ from pathlib import Path
 # 加载 py 环境变量
 load_dotenv(override=True)
 
-WORKDIR = Path.cwd()
-
 if os.getenv("ANTHROPIC_BASE_URL"):
     os.environ.pop("ANTHROPIC_AUTH_TOKEN", None)
 
@@ -122,6 +120,15 @@ def agent_loop(messages: list):
 if __name__ == "__main__":
     print("01_agent_loop")
     print("输入问题. 回车发送, 输入 q 退出. \n")
+    
+    """
+    在外层输入调用命令: 运行
+    python 01_agent_loop/code.py
+    
+    1.Create a file called hello.py that prints "Hello, World!"
+    2.List all Python files in this directory
+    3.What is the current git branch?
+    """
 
     history = []
     while True:

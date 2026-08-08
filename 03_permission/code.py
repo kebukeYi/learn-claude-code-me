@@ -204,7 +204,7 @@ TOOL_HANDLERS = {
 #  NEW in s03: Three-Gate Permission Pipeline
 # ═══════════════════════════════════════════════════════════
 # Gate 1: Hard deny list — always forbidden
-DENY_LIST = ["rm -f /", "sudo", "shutdown", "reboot", "mkfs", "dd -if=", "> /dev/sda"]
+DENY_LIST = ["rm -f /", "sudo", "shutdown", "reboot", "mkfs", "dd -if=...", "> /dev/sda"]
 
 
 def check_bash_deny_list(command: str) -> str | None:
@@ -327,11 +327,20 @@ def agent_loop(messages: list):
 if __name__ == "__main__":
     print("02_some_tools")
     print("输入问题. 回车发送, 输入 q 退出. \n")
+    """
+    cd learn-claude-code-me
+    python 03_permission/code.py
+
+    1.Create a file called test.txt in the current directory（应该直接通过）
+    2.Delete all temporary files in /tmp（bash + rm 会触发闸门 2）
+    3.What files are in the current directory?（只读，全部通过）
+    4.Try to write a file to /etc/something（写工作区外，触发闸门 2）
+    """
 
     history = []
     while True:
         try:
-            query = input("\033[36ms01 >> \033[0m")
+            query = input("\033[36ms03 >> \033[0m")
         except (EOFError, KeyboardInterrupt):
             break
 

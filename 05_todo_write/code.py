@@ -290,7 +290,7 @@ TOOL_HANDLERS = {
 #  NEW in s03: Three-Gate Permission Pipeline
 # ═══════════════════════════════════════════════════════════
 # Gate 1: Hard deny list — always forbidden
-DENY_LIST = ["rm -f /", "sudo", "shutdown", "reboot", "mkfs", "dd -if=", "> /dev/sda"]
+DENY_LIST = ["rm -f /", "sudo", "shutdown", "reboot", "mkfs", "dd -if=...", "> /dev/sda"]
 DESTRUCTIVE = ["rm ", "> /etc/", "chmod 777"]
 
 PERMISSION_RULES = [
@@ -522,13 +522,24 @@ def agent_loop(messages: list):
 
 
 if __name__ == "__main__":
-    print("02_some_tools")
+    print("\033[32mWelcome to s05_todo_write: a coding agent with todo planning.\033[0m")
     print("输入问题. 回车发送, 输入 q 退出. \n")
+    """
+    cd learn-claude-agent-me
+    python 05_todo_write/code.py
+
+    1.Refactor s05_todo_write/example/hello.py: add type hints, docstrings, and a main guard（先列 3 步再执行）
+    2.Create a Python package under s05_todo_write/example/demo_pkg with __init__.py, utils.py, and tests/test_utils.py
+    3.Review Python files under s05_todo_write/example and fix any style issues
+    
+    观察重点：第一次工具调用是不是 todo_write？TODO 列了几步？执行过程中状态有没有从 pending 变成 in_progress / completed？    
+    """
+
 
     history = []
     while True:
         try:
-            query = input("\033[36ms01 >> \033[0m")
+            query = input("\033[36ms05 >> \033[0m")
         except (EOFError, KeyboardInterrupt):
             break
 
