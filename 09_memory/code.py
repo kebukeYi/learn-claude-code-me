@@ -1172,6 +1172,7 @@ def consolidate_memories():
         # Remove old memory files (keep MEMORY.md)
         for f in MEMOR_DIR.glob("*.md"):
             if f.name != "MEMORY.md":
+                # 删除文件
                 f.unlink()
 
         for mem in items:
