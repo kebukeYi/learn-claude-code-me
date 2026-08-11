@@ -1,111 +1,199 @@
-# s05: TodoWrite — 没有计划的 Agent，做着做着就偏了
+# s04: Hooks — 挂在循环上，不写进循环里
 
 [中文](README.md) · [English](README.en.md) · [日本語](README.ja.md)
 
-s01 → s02 → s03 → s04 → `s05` → [s06](../s06_subagent/) → s07 → ... → s20
+s01 → s02 → s03 → `s04` → [s05](../s05_todo_write/) → s06 → ... → s20
 
-> *"没有计划的 agent 走哪算哪"* — 先列步骤再动手，长任务更不容易漏项。
+> *"挂在循环上, 不写进循环里"* — hook 在工具执行前后注入扩展逻辑。
 >
-> **Harness 层**: 规划 — 让 Agent 在动手之前先想清楚。
+> **Harness 层**: hook — 扩展点不侵入循环。
 
 ---
 
 ## 问题
 
-给 Agent 一个复杂任务："把所有 Python 文件改成 snake_case 命名，然后跑测试，修好失败。"
+s03 的 Agent 有权限检查了。但每次加一个新检查，比如"记录每次 bash 调用"、"操作后自动 git add"，都要修改 `agent_loop` 函数。
 
-Agent 开始干活，改了 3 个文件，跑了个测试，发现 2 个失败，开始修。修着修着，它忘了最初是"改成 snake_case"，测试失败把注意力全吸走了。
+循环很快就变成了这样：
 
-对话越长越严重：工具结果不断填满上下文，系统提示的影响力被稀释。一个 10 步重构，做完 1-3 步就开始即兴发挥，因为 4-10 步已经被挤出注意力了。
+```python
+def agent_loop(messages):
+    while True:
+        # ... LLM call ...
+        for block in response.content:
+            if block.type != "tool_use":
+                continue
+            log_to_file(block)          # 加一行
+            check_permission(block)     # 加一行
+            notify_slack(block)         # 又加一行
+            output = execute(block)
+            auto_git_add(block)         # 再加一行
+            # ... 很快循环就认不出来了
+```
+
+你想扩展的是 Agent 的行为，但你改的却是循环本身。循环应该是一个稳定的核心，扩展应该挂在外面。
 
 ---
 
 ## 解决方案
 
-![Todo Overview](images/todo-overview.svg)
+![Hooks Overview](images/hooks-overview.svg)
 
-保留上一章的最小 hook 结构，重点看新增的 `todo_write` 工具和 reminder 机制。`todo_write` 本身不做任何实际工作，不能读文件、不能跑命令，只是让 Agent 在动手之前先理清思路。
+s03 的循环和权限逻辑完全保留。唯一的变动是把 `check_permission()` 从循环体内移到了 hook 上，循环不再直接调用任何检查函数，改为 `trigger_hooks("PreToolUse", block)`，由注册表决定跑什么。
 
-dispatch 机制不变，新工具仍然走 `TOOL_HANDLERS[block.name]` 分发。但为了演示 todo reminder，循环里加了一个计数器：连续 3 轮没调 `todo_write` 就注入一条提醒。
+四个事件，覆盖一个完整的 agent cycle：
+
+| 事件 | 触发时机 | 典型用途 |
+|------|---------|---------|
+| UserPromptSubmit | 用户输入提交后、进入 LLM 前 | 输入验证、注入上下文 |
+| PreToolUse | 工具执行前 | 权限检查、日志记录 |
+| PostToolUse | 工具执行后 | 副作用（自动 git add 等）、输出检查 |
+| Stop | 循环即将退出时 | 收尾清理（CC 还支持强制续跑） |
+
+扩展通过 `register_hook()` 添加，循环只调用 `trigger_hooks()`。
 
 ---
 
 ## 工作原理
 
-**todo_write 工具**，接收一个带状态的列表，保存在当前进程内存中，同时在终端显示进度：
+**hook 注册表**：一个字典，事件名映射到回调列表。
 
 ```python
-CURRENT_TODOS: list[dict] = []
+HOOKS = {
+    "UserPromptSubmit": [],
+    "PreToolUse": [],
+    "PostToolUse": [],
+    "Stop": [],
+}
 
-def run_todo_write(todos: list) -> str:
-    global CURRENT_TODOS
-    CURRENT_TODOS = todos
+def register_hook(event: str, callback):
+    HOOKS[event].append(callback)
 
-    lines = ["\n## Current Tasks"]
-    for t in CURRENT_TODOS:
-        icon = {"pending": " ", "in_progress": "▸", "completed": "✓"}[t["status"]]
-        lines.append(f"  [{icon}] {t['content']}")
-    print("\n".join(lines))
-    return f"Updated {len(CURRENT_TODOS)} tasks"
+def trigger_hooks(event: str, *args):
+    for callback in HOOKS[event]:
+        result = callback(*args)
+        if result is not None:   # 返回值 ≠ None → hook 说"停"
+            return result
+    return None
 ```
 
-工具定义和其他 5 个工具一起加入 dispatch map：
+教学版中，PreToolUse 的非 None 返回值会阻止本次工具执行，Stop 的非 None 返回值会强制续跑。UserPromptSubmit 和 PostToolUse 的返回值未被使用。
+
+**UserPromptSubmit**，用户输入提交后、进入 LLM 前触发。CC 中可以拦截或修改输入，教学版只做日志演示：
 
 ```python
-TOOLS = [
-    {"name": "bash",       ...},
-    {"name": "read_file",  ...},
-    {"name": "write_file", ...},
-    {"name": "edit_file",  ...},
-    {"name": "glob",       ...},
-    # s05: 新增一条
-    {"name": "todo_write", "description": "Create and manage a task list ...",
-     "input_schema": {
-         "type": "object",
-         "properties": {
-             "todos": {
-                 "type": "array",
-                 "items": {
-                     "type": "object",
-                     "properties": {
-                         "content": {"type": "string"},
-                         "status": {"type": "string", "enum": ["pending", "in_progress", "completed"]},
-                     },
-                 },
-             },
-         },
-     },
-    },
-]
+def context_inject_hook(query: str) -> str | None:
+    """Inject current working directory info into every prompt."""
+    print(f"\033[90m[HOOK] UserPromptSubmit: working in {WORKDIR}\033[0m")
+    return None   # return None = no modification, let prompt through
 
-TOOL_HANDLERS["todo_write"] = run_todo_write
+register_hook("UserPromptSubmit", context_inject_hook)
 ```
 
-**Nag reminder**，模型连续 3 轮没调 `todo_write` 时，自动注入一条提醒（教学版机制，CC 源码中没有这个固定轮数逻辑）：
+在主循环中，用户输入后立即触发：
 
 ```python
-if rounds_since_todo >= 3 and messages:
-    messages.append({
-        "role": "user",
-        "content": "<reminder>Update your todos.</reminder>",
-    })
-    rounds_since_todo = 0
+query = input("s04 >> ")
+trigger_hooks("UserPromptSubmit", query)   # ← 进入 LLM 之前
+history.append({"role": "user", "content": query})
+agent_loop(history)
 ```
 
-Agent 收到任务后的典型流程：先调 `todo_write` 列出所有步骤（全 `pending`）→ 做一个步骤，改成 `in_progress` → 做完改成 `completed` → 看下一个 `pending` → 继续。连续 3 轮没有调用 `todo_write` 时，循环会在下一次 LLM 调用前追加一条 reminder。
+**PreToolUse / PostToolUse**，工具执行前后的 hook。s03 的权限检查逻辑现在包装成 PreToolUse hook，再加一个日志 hook 和一个大输出提醒：
 
-**关键洞察**：todo_write 不给 Agent 增加任何**执行能力**。它增加的是**规划能力**。
+```python
+# PreToolUse: 权限检查（s03 的逻辑，从循环移到 hook）
+def permission_hook(block):
+    if block.name == "bash":
+        for pattern in DENY_LIST:
+            if pattern in block.input.get("command", ""):
+                return "Permission denied by deny list"
+    if block.name in ("read_file", "write_file", "edit_file"):
+        path = block.input.get("path", "")
+        if not (WORKDIR / path).resolve().is_relative_to(WORKDIR):
+            choice = input("   Allow? [y/N] ").strip().lower()
+            if choice not in ("y", "yes"):
+                return "Permission denied by user"
+    return None
+
+# PreToolUse: 日志
+def log_hook(block):
+    print(f"[HOOK] {block.name}(...)")
+
+# PostToolUse: 大文件提醒
+def large_output_hook(block, output):
+    if len(str(output)) > 100000:
+        print(f"[HOOK] ⚠ Large output from {block.name}")
+
+register_hook("PreToolUse", permission_hook)
+register_hook("PreToolUse", log_hook)
+register_hook("PostToolUse", large_output_hook)
+```
+
+**Stop**，循环即将退出时触发（`stop_reason != "tool_use"`）。教学版用于打印收尾统计：
+
+```python
+def summary_hook(messages: list) -> str | None:
+    """Print a summary when the loop is about to stop."""
+    tool_count = sum(1 for m in messages
+                     for b in (m.get("content") if isinstance(m.get("content"), list) else [])
+                     if isinstance(b, dict) and b.get("type") == "tool_result")
+    print(f"\033[90m[HOOK] Stop: session used {tool_count} tool calls\033[0m")
+    return None   # return None = allow stop, return string = force continuation
+
+register_hook("Stop", summary_hook)
+```
+
+在 agent_loop 中，退出前触发：
+
+```python
+if response.stop_reason != "tool_use":
+    force = trigger_hooks("Stop", messages)   # ← 退出之前
+    if force:
+        # hook returned a message → inject it and continue
+        messages.append({"role": "user", "content": force})
+        continue
+    return
+```
+
+**循环里只改了一处**：s03 直接调用 `check_permission(block)`，s04 改为 `trigger_hooks("PreToolUse", block)`：
+
+```python
+for block in response.content:
+    if block.type != "tool_use":
+        continue
+
+    # s03: if not check_permission(block): ...
+    # s04: hook 替代硬编码
+    blocked = trigger_hooks("PreToolUse", block)
+    if blocked:
+        results.append({"type": "tool_result", "tool_use_id": block.id,
+                        "content": str(blocked)})
+        continue
+
+    handler = TOOL_HANDLERS.get(block.name)
+    output = handler(**block.input) if handler else f"Unknown: {block.name}"
+
+    trigger_hooks("PostToolUse", block, output)
+
+    results.append({"type": "tool_result", "tool_use_id": block.id,
+                    "content": output})
+```
+
+四个 hook 覆盖了 agent cycle 的关键节点：输入→执行前→执行后→退出。循环只负责调用 trigger_hooks()，具体逻辑全在 hook 回调里。
 
 ---
 
-## 相对 s04 的变更
+## 相对 s03 的变更
 
-| 组件 | 之前 (s04) | 之后 (s05) |
+| 组件 | 之前 (s03) | 之后 (s04) |
 |------|-----------|-----------|
-| 工具数量 | 5 (bash, read, write, edit, glob) | 6 (+todo_write) |
-| 规划能力 | 无 | 带状态的 TODO 列表 + nag reminder |
-| SYSTEM 提示 | 通用提示 | 加入 "先计划再执行" 引导 |
-| 循环 | 不变 | dispatch 不变，新增 rounds_since_todo 计数器和 reminder 注入 |
+| 扩展方式 | check_permission() 硬编码在循环里 | HOOKS 注册表 + trigger_hooks() |
+| 新函数 | — | register_hook, trigger_hooks |
+| hook 回调 | — | context_inject_hook, permission_hook, log_hook, large_output_hook, summary_hook |
+| 循环 | 直接调用 check_permission() | 调用 trigger_hooks("PreToolUse", ...) |
+| 退出控制 | 无 | trigger_hooks("Stop", ...) 可阻止退出 |
+| 输入拦截 | 无 | trigger_hooks("UserPromptSubmit", ...) 可注入上下文 |
 
 ---
 
@@ -113,46 +201,83 @@ Agent 收到任务后的典型流程：先调 `todo_write` 列出所有步骤（
 
 ```sh
 cd learn-claude-code
-python s05_todo_write/code.py
+python s04_hooks/code.py
 ```
 
 试试这些 prompt：
 
-1. `Refactor s05_todo_write/example/hello.py: add type hints, docstrings, and a main guard`（先列 3 步再执行）
-2. `Create a Python package under s05_todo_write/example/demo_pkg with __init__.py, utils.py, and tests/test_utils.py`
-3. `Review Python files under s05_todo_write/example and fix any style issues`
+1. `Read the file README.md`（应该直接通过，观察 hook 日志）
+2. `Create a file called test.txt`（通过后观察 PostToolUse 是否触发）
+3. `Delete all temporary files in /tmp`（bash + rm 触发权限 hook）
 
-观察重点：第一次工具调用是不是 `todo_write`？TODO 列了几步？执行过程中状态有没有从 `pending` 变成 `in_progress` / `completed`？
+观察重点：每次工具执行前，是否出现了 `[HOOK]` 日志？权限被拒时，是 hook 拦截的还是循环里硬编码的？
 
 ---
 
 ## 接下来
 
-Agent 能计划了。但如果一个任务太大，比如"重构整个认证模块"，光靠 TODO 列表不够。这个任务本身就是几十个小任务的集合，放在同一个对话里会被上下文淹没。
+Agent 现在能安全执行操作了。但它有没有停下来想过"我应该先做什么，再做什么"？给它一个复杂任务，它是一上来就动手，还是先列个计划？
 
-s06 Subagent → 把大任务拆成子任务，每个子任务派一个独立的 Agent。它们有自己的干净上下文，不会互相污染。
+s05 TodoWrite → 给 Agent 一个计划工具。先列清单，再做。
 
 <details>
 <summary>深入 CC 源码</summary>
 
-CC 中有两套任务系统并存（`tasks.ts:133-139`）：
+> 以下基于 CC 源码 `toolHooks.ts`（650 行）、`hooks.ts`、`stopHooks.ts`、`coreTypes.ts` 的完整分析。
 
-- **TodoWrite（V1）**：一个简单的列表工具，数据在内存 AppState 中维护（`TodoWriteTool.ts:65-103`）。教学版也保存在进程内存里，退出后清空
-- **Task System（V2 = s12）**：文件持久化、依赖图、并发锁、ownership
+### 一、Hook 事件：不止这 4 个，而是 27 个
 
-切换由 `isTodoV2Enabled()` 控制。当前源码的实现逻辑：交互式会话中 V2 默认启用，非交互式会话（SDK）中 V1 默认启用；设置 `CLAUDE_CODE_ENABLE_TASKS` 环境变量可强制启用 V2。注意源码注释 "Force-enable tasks in non-interactive mode" 描述的是 env var 路径的用途，和默认分支的返回值语义不同，阅读时需区分。
+教学版只讲了 PreToolUse 和 PostToolUse。CC 实际有 27 个 hook 事件（`coreTypes.ts:25-53`）：
 
-教学版省略了真实源码中的 `activeForm` 字段（`utils/todo/types.ts:8-15`）。CC 用它给 UI spinner 展示"正在做什么"，教学版只有终端输出，不需要这个字段。
+| 类别 | 事件 |
+|------|------|
+| 工具相关 | `PreToolUse`, `PostToolUse`, `PostToolUseFailure` |
+| 会话相关 | `SessionStart`, `SessionEnd`, `Stop`, `StopFailure`, `Setup` |
+| 用户交互 | `UserPromptSubmit`, `Notification`, `PermissionRequest`, `PermissionDenied` |
+| 子 Agent | `SubagentStart`, `SubagentStop` |
+| 压缩相关 | `PreCompact`, `PostCompact` |
+| 团队相关 | `TeammateIdle`, `TaskCreated`, `TaskCompleted` |
+| 其他 | `Elicitation`, `ElicitationResult`, `ConfigChange`, `WorktreeCreate`, `WorktreeRemove`, `InstructionsLoaded`, `CwdChanged`, `FileChanged` |
 
-教学版的 nag reminder（3 轮未更新就注入提醒）是教学机制。CC 源码中没有固定的"3 轮"逻辑，更接近的是 `TodoWriteTool.ts:72-107` 中当 3 个以上 todo 全部完成但没有 verification 项时，追加 verification nudge。
+教学版只讲 4 个核心事件（UserPromptSubmit、PreToolUse、PostToolUse、Stop），因为它们覆盖了一个完整 agent cycle 的关键节点。其他 23 个都是同样的模式。
 
-Task System 相比 TodoWrite 的核心增量：
-- 文件持久化（Claude 配置目录下 `tasks/{taskListId}/{taskId}.json`）而非内存列表
-- `blockedBy` 依赖图而非平铺列表
-- `proper-lockfile` 并发安全而非无锁
-- 四个独立工具（Create/Get/Update/List）而非一个
-- TaskCreated / TaskCompleted hooks（`TaskCreateTool.ts:80-129`、`TaskUpdateTool.ts:231-260`）供外部系统集成
+### 二、HookResult 常用字段摘录
+
+CC 的 `HookResult`（`types/hooks.ts:260-275`）有 14 个字段，以下是常用字段：
+
+| 字段 | 类型 | 用途 |
+|------|------|------|
+| `message` | Message | 可选 UI 消息 |
+| `blockingError` | HookBlockingError | 阻塞错误 → 注入对话让模型自纠 |
+| `outcome` | success/blocking/non_blocking_error/cancelled | 执行结果 |
+| `preventContinuation` | boolean | 阻止后续执行 |
+| `stopReason` | string | 停止原因描述 |
+| `permissionBehavior` | allow/deny/ask/passthrough | hook 返回权限决策 |
+| `updatedInput` | Record | 修改工具输入 |
+| `additionalContext` | string | 附加上下文 |
+| `updatedMCPToolOutput` | unknown | MCP 工具输出修改 |
+
+### 三、关键不变式：Hook 'allow' 不能绕过 deny/ask 规则
+
+这是 CC 权限系统最重要的安全设计（`toolHooks.ts:325-331`）：**hook 返回 allow 时，仍然要检查 settings.json 的 deny/ask 规则**。即使用户的 hook 脚本说"允许"，如果在 settings.json 中禁用了这个工具，操作仍然会被阻止。
+
+教学版没有这个层次，只把 PreToolUse 的非 None 返回值解释为阻止本次工具执行。这在教学场景中够了，但在生产环境中会形成安全漏洞。
+
+### 四、stopHookActive 机制
+
+CC 的 Stop hooks 有一个防无限循环机制（`query.ts:212,1300`）：`stopHookActive` 状态字段。当 stop hooks 产生 blockingError 时，循环带 `stopHookActive: true` 重入下一轮。后续迭代中 stop hooks 看到这个标志就不会再次触发。这防止了一个永不停机的 bug：模型自纠后 stop hook 再次报错 → 模型再自纠 → stop hook 再报错...
+
+### 五、hook_stopped_continuation
+
+PostToolUse hooks 返回 `preventContinuation: true` 时，会产生一个 `hook_stopped_continuation` 附件（`toolHooks.ts:117-130`）。query.ts（L1388-1393）检测到后设置 `shouldPreventContinuation = true`，循环退出。这是 "hook 优雅地让 Agent 停机" 的机制，不是崩溃，是完成。
+
+### 教学版的简化是刻意的
+
+- 27 个事件 → 4 个（UserPromptSubmit/PreToolUse/PostToolUse/Stop）：覆盖 agent cycle 关键节点
+- 14 个字段 → 简单的返回值（None = 继续，非 None = 阻止/续跑）：心智负担降到最低
+- Hook allow vs deny/ask 不变式 → 省略：教学版没有 settings.json 层
+- stopHookActive → 省略：教学版 Stop hook 只做简单续跑，不涉及防无限循环机制
 
 </details>
 
-<!-- translation-sync: zh@v1, en@v1, ja@v1 -->
+<!-- translation-sync: zh@v1, en@v0, ja@v0 -->

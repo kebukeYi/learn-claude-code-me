@@ -346,8 +346,6 @@ TOOLS = [
     # s07: skill tool (catalog is already in SYSTEM prompt, this loads full content)
     {"name": "load_skill", "description": "Load the full content of a skill by name.",
      "input_schema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}},
-
-
 ]
 
 TOOL_HANDLERS = {
