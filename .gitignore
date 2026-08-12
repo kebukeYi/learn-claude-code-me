@@ -216,6 +216,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+.scheduled_tasks.json
+
 05_todo_write/example/hello.py
 05_todo_write/example/demo_pkg/__init__.py
 05_todo_write/example/demo_pkg/utils.py
