@@ -797,7 +797,7 @@ def spawn_teammate_thread(name: str, role: str, prompt: str) -> str:
 
         # Send final summary to Lead
         summary = "Done."
-        # 上面循环调用结果, 取最后一个 llm 生成的 结果, 保存起来;
+        # 上面循环调用结果, 取最后一个 llm 生成的 总结果, 保存起来;
         for msg in reversed(messages):
             if msg["role"] == "assistant" and isinstance(msg["content"], list):
                 for b in msg["content"]:
@@ -1073,6 +1073,7 @@ def agent_loop(messages: list, context: dict):
         if bg_notifications:
             for notif in bg_notifications:
                 user_content.append({"type": "text", "text": notif})
+        
         # 得先是 results, 再能是 text 类型消息;
         results.extend(user_content)
 
