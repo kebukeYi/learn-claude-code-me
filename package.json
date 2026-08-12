@@ -1,0 +1,21 @@
+{
+  "name": "learn-claude-code-me",
+  "version": "1.0.0",
+  "description": "Learning project for exploring Claude Code agent internals",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": ["learn", "agent", "claude"],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "lodash": "^4.17.21",
+    "axios": "^1.6.8"
+  },
+  "devDependencies": {
+    "chalk": "^4.1.2"
+  }
+}
+
