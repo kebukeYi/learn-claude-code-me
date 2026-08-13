@@ -1,3 +1,5 @@
+在windows的wsl子系统中运行, 学习次项目;
+
 # 安装 pip（如果还没有）
 apt install python3-pip -y
 # 看到版本号就说明装好了
